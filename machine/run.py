@@ -50,16 +50,26 @@ def resolve_ig_id(cfg, token):
 
 
 def pick_source(cfg, token, state):
-    used = set(state.get("used", []))
-    j = api("GET", f"{cfg['ig_user_id']}/media", token,
-            fields="id,media_type,media_product_type,media_url,caption,timestamp,permalink", limit=30)
-    reels = [m for m in j.get("data", []) if m.get("media_type") == "VIDEO" and m.get("media_url")]
+    """Newest reel not used yet; if all are used, the one used longest ago (old videos get reused)."""
+    used = state.get("used", [])
+    reels, after = [], None
+    for _ in range(int(cfg.get("history_pages", 8))):  # up to ~200 reels back
+        params = dict(fields="id,media_type,media_url,caption,timestamp,permalink", limit=25)
+        if after:
+            params["after"] = after
+        j = api("GET", f"{cfg['ig_user_id']}/media", token, **params)
+        reels += [m for m in j.get("data", []) if m.get("media_type") == "VIDEO" and m.get("media_url")]
+        after = j.get("paging", {}).get("cursors", {}).get("after")
+        if not after or not j.get("paging", {}).get("next"):
+            break
+    if not reels:
+        return None
     reels.sort(key=lambda m: m["timestamp"], reverse=True)
-    for m in reels:
-        if m["id"] not in used:
-            return m
-    # all used: recycle the oldest-used one (fresh hooks make new variants)
-    return reels[-1] if reels else None
+    fresh = [m for m in reels if m["id"] not in used]
+    if fresh:
+        return fresh[0]
+    # all used: take the one whose last use is oldest (position in `used`)
+    return min(reels, key=lambda m: used.index(m["id"]) if m["id"] in used else -1)
 
 
 def download(url, dst):
@@ -148,7 +158,7 @@ def main():
             time.sleep(int(cfg.get("gap_sec", 600)))
 
     if src["id"] != "local":
-        state["used"] = (state["used"] + [src["id"]])[-200:]
+        state["used"] = ([u for u in state["used"] if u != src["id"]] + [src["id"]])[-400:]
     state["log"] = state["log"][-300:]
     state_f.write_text(json.dumps(state, ensure_ascii=False, indent=1))
 
