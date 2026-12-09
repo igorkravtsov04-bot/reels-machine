@@ -90,7 +90,7 @@ BASE_V = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsa
 
 def _encode(inputs, fc, out, vmap="[v]", amap="[a]"):
     sh(["ffmpeg", "-y", *inputs, "-filter_complex", fc, "-map", vmap, "-map", amap,
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", "30", "-g", "60", "-profile:v", "high",
         "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-movflags", "+faststart", out])
 
 

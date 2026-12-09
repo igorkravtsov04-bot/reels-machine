@@ -148,7 +148,12 @@ def main():
         if dry:
             log("DRY", k, out); continue
         try:
-            mid = publish_trial(cfg, token, str(out), cap)
+            try:
+                mid = publish_trial(cfg, token, str(out), cap)
+            except Exception as e1:  # Meta sometimes rejects an upload transiently: retry once
+                log("retry", k, e1)
+                time.sleep(180)
+                mid = publish_trial(cfg, token, str(out), cap)
             log("published", k, mid)
             state["log"].append({"t": datetime.datetime.now(datetime.timezone.utc).isoformat(), "src": src["id"], "fmt": k, "hook": hook, "media": mid})
         except Exception as e:  # keep going with other variants
