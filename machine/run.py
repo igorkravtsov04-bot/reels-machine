@@ -36,6 +36,19 @@ def api(method, path, token, **params):
     return j
 
 
+def resolve_ig_id(cfg, token):
+    """Find the IG business account id by username via the pages the token can see."""
+    if cfg.get("ig_user_id") and cfg["ig_user_id"] != "SET_ME":
+        return cfg["ig_user_id"]
+    j = api("GET", "me/accounts", token, fields="name,instagram_business_account{id,username}", limit=100)
+    for p in j.get("data", []):
+        ig = p.get("instagram_business_account")
+        if ig and ig.get("username", "").lower() == cfg["ig_username"].lower():
+            log("ig id", ig["id"], "via page", p["name"])
+            return ig["id"]
+    sys.exit(f"Instagram @{cfg['ig_username']} not visible to this token")
+
+
 def pick_source(cfg, token, state):
     used = set(state.get("used", []))
     j = api("GET", f"{cfg['ig_user_id']}/media", token,
@@ -100,6 +113,7 @@ def main():
         token = None
     else:
         token = token_for(proj.name)
+        cfg["ig_user_id"] = resolve_ig_id(cfg, token)
         src = pick_source(cfg, token, state)
         if not src:
             log("no reels found"); return

@@ -2,7 +2,13 @@
   "name": "Ігор Кравцов — особистий бренд",
   "ig_user_id": "SET_ME",
   "per_day": 3,
-  "formats": ["full", "short", "punch_first", "zoom_fast", "title_card"],
+  "formats": [
+    "full",
+    "short",
+    "punch_first",
+    "zoom_fast",
+    "title_card"
+  ],
   "trial": true,
   "graduation": "MANUAL",
   "gap_sec": 600,
@@ -10,7 +16,16 @@
   "hook_sec": 3.0,
   "short_len": 15,
   "speed": 1.1,
-  "color_main": [255, 255, 255],
-  "color_accent": [255, 88, 56],
-  "default_caption": "Пишіть «АУДИТ» у директ — подивлюся вашу рекламу 👇\n\n#таргетолог #реклама #metaads #маркетинг"
+  "color_main": [
+    255,
+    255,
+    255
+  ],
+  "color_accent": [
+    255,
+    88,
+    56
+  ],
+  "default_caption": "Пишіть «АУДИТ» у директ — подивлюся вашу рекламу 👇\n\n#таргетолог #реклама #metaads #маркетинг",
+  "ig_username": "igor.kravtsov._"
 }
