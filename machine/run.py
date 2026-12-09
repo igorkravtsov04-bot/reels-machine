@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Reels machine: takes the newest not-yet-used reel from an Instagram account,
+makes N variants and publishes them as Trial Reels via the official Instagram API.
+
+Runs headless (GitHub Actions). No AI, no paid services.
+
+Usage:  python machine/run.py projects/igor [--dry-run]
+Env:    IG_TOKEN_<PROJECT>  (or IG_TOKEN) — Instagram/Facebook access token
+"""
+import json, os, random, subprocess, sys, time, pathlib, datetime
+import requests
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+GRAPH = "https://graph.facebook.com/v21.0"
+sys.path.insert(0, str(ROOT / "machine"))
+import variants  # noqa: E402
+
+
+def log(*a):
+    print(datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S"), *a, flush=True)
+
+
+def token_for(name):
+    t = os.environ.get(f"IG_TOKEN_{name.upper()}") or os.environ.get("IG_TOKEN")
+    if not t:
+        sys.exit(f"No token: set secret IG_TOKEN_{name.upper()}")
+    return t
+
+
+def api(method, path, token, **params):
+    params["access_token"] = token
+    r = requests.request(method, f"{GRAPH}/{path}", params=params, timeout=120)
+    j = r.json()
+    if "error" in j:
+        raise RuntimeError(f"{path}: {j['error'].get('message')}")
+    return j
+
+
+def pick_source(cfg, token, state):
+    used = set(state.get("used", []))
+    j = api("GET", f"{cfg['ig_user_id']}/media", token,
+            fields="id,media_type,media_product_type,media_url,caption,timestamp,permalink", limit=30)
+    reels = [m for m in j.get("data", []) if m.get("media_type") == "VIDEO" and m.get("media_url")]
+    reels.sort(key=lambda m: m["timestamp"], reverse=True)
+    for m in reels:
+        if m["id"] not in used:
+            return m
+    # all used: recycle the oldest-used one (fresh hooks make new variants)
+    return reels[-1] if reels else None
+
+
+def download(url, dst):
+    with requests.get(url, stream=True, timeout=300) as r:
+        r.raise_for_status()
+        with open(dst, "wb") as f:
+            for chunk in r.iter_content(1 << 20):
+                f.write(chunk)
+
+
+def publish_trial(cfg, token, video_path, caption):
+    """Create a REELS container as a Trial Reel, upload bytes (resumable), publish."""
+    params = dict(media_type="REELS", upload_type="resumable", caption=caption,
+                  share_to_feed="false")
+    if cfg.get("trial", True):
+        params["trial_params"] = json.dumps({"graduation_strategy": cfg.get("graduation", "MANUAL")})
+    c = api("POST", f"{cfg['ig_user_id']}/media", token, **params)
+    cid = c["id"]
+    size = os.path.getsize(video_path)
+    with open(video_path, "rb") as f:
+        r = requests.post(c.get("uri") or f"https://rupload.facebook.com/ig-api-upload/v21.0/{cid}",
+                          headers={"Authorization": f"OAuth {token}", "offset": "0", "file_size": str(size)},
+                          data=f, timeout=600)
+    if r.status_code >= 300:
+        raise RuntimeError(f"upload failed {r.status_code}: {r.text[:300]}")
+    for _ in range(60):  # wait for processing, up to ~10 min
+        s = api("GET", cid, token, fields="status_code,status")
+        if s.get("status_code") == "FINISHED":
+            break
+        if s.get("status_code") == "ERROR":
+            raise RuntimeError(f"processing error: {s.get('status')}")
+        time.sleep(10)
+    p = api("POST", f"{cfg['ig_user_id']}/media_publish", token, creation_id=cid)
+    return p["id"]
+
+
+def main():
+    proj = pathlib.Path(sys.argv[1])
+    dry = "--dry-run" in sys.argv
+    local_src = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--source=")), None)
+    cfg = json.loads((proj / "config.json").read_text())
+    hooks = [h.strip() for h in (proj / "hooks.txt").read_text().splitlines() if h.strip() and not h.startswith("#")]
+    state_f = proj / "state.json"
+    state = json.loads(state_f.read_text()) if state_f.exists() else {"used": [], "hook_i": 0, "log": []}
+    work = ROOT / "work" / proj.name
+    work.mkdir(parents=True, exist_ok=True)
+
+    if local_src:
+        src = {"id": "local", "caption": cfg.get("default_caption", "")}
+        src_path = pathlib.Path(local_src)
+        token = None
+    else:
+        token = token_for(proj.name)
+        src = pick_source(cfg, token, state)
+        if not src:
+            log("no reels found"); return
+        src_path = work / "src.mp4"
+        log("source", src.get("permalink"))
+        download(src["media_url"], src_path)
+
+    n = int(cfg.get("per_day", 3))
+    kinds = cfg.get("formats", ["full", "short", "punch_first", "zoom_fast", "mirror_hook"])[:n]
+    outs = []
+    for k in kinds:
+        hook = hooks[state["hook_i"] % len(hooks)]
+        state["hook_i"] += 1
+        out = work / f"v_{k}.mp4"
+        variants.make(k, str(src_path), str(out), hook, cfg, str(ROOT))
+        outs.append((k, hook, out))
+        log("made", k, "|", hook)
+
+    base_cap = (src.get("caption") or cfg.get("default_caption", "")).strip()
+    for i, (k, hook, out) in enumerate(outs):
+        cap = f"{hook}\n\n{base_cap}"[:2150]
+        if dry:
+            log("DRY", k, out); continue
+        try:
+            mid = publish_trial(cfg, token, str(out), cap)
+            log("published", k, mid)
+            state["log"].append({"t": datetime.datetime.now(datetime.timezone.utc).isoformat(), "src": src["id"], "fmt": k, "hook": hook, "media": mid})
+        except Exception as e:  # keep going with other variants
+            log("FAILED", k, e)
+            state["log"].append({"t": datetime.datetime.now(datetime.timezone.utc).isoformat(), "src": src["id"], "fmt": k, "error": str(e)[:300]})
+        if i < len(outs) - 1:
+            time.sleep(int(cfg.get("gap_sec", 600)))
+
+    if src["id"] != "local":
+        state["used"] = (state["used"] + [src["id"]])[-200:]
+    state["log"] = state["log"][-300:]
+    state_f.write_text(json.dumps(state, ensure_ascii=False, indent=1))
+
+
+if __name__ == "__main__":
+    main()

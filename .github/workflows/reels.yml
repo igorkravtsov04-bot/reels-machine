@@ -1,0 +1,36 @@
+name: reels-machine
+on:
+  schedule:
+    - cron: "0 8 * * *"        # 10:00 за Києвом (зимовий час)
+  workflow_dispatch: {}
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        project: [igor]      # додати: fitness, muzh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -q requests pillow fonttools
+      - name: Make & publish
+        env:
+          IG_TOKEN_IGOR: ${{ secrets.IG_TOKEN_IGOR }}
+          IG_TOKEN_FITNESS: ${{ secrets.IG_TOKEN_FITNESS }}
+          IG_TOKEN_MUZH: ${{ secrets.IG_TOKEN_MUZH }}
+        run: python machine/run.py projects/${{ matrix.project }}
+      - name: Save state
+        if: always()
+        run: |
+          git config user.name "reels-machine"
+          git config user.email "reels-machine@users.noreply.github.com"
+          git add projects/*/state.json
+          git commit -m "state ${{ matrix.project }} $(date -u +%F)" || true
+          git pull --rebase -q && git push -q || true
