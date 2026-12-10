@@ -114,6 +114,9 @@ def main():
     hooks = [h.strip() for h in (proj / "hooks.txt").read_text().splitlines() if h.strip() and not h.startswith("#")]
     state_f = proj / "state.json"
     state = json.loads(state_f.read_text()) if state_f.exists() else {"used": [], "hook_i": 0, "log": []}
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    if not local_src and "--force" not in sys.argv and any(l.get("media") and l["t"].startswith(today) for l in state.get("log", [])):
+        log("already published today, skip"); return
     work = ROOT / "work" / proj.name
     work.mkdir(parents=True, exist_ok=True)
 
