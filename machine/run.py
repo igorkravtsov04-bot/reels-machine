@@ -65,6 +65,15 @@ def pick_source(cfg, token, state):
     if not reels:
         return None
     reels.sort(key=lambda m: m["timestamp"], reverse=True)
+    # never take the machine's own output as a source
+    mine = set(state.get("mine", [])) | {l.get("media") for l in state.get("log", []) if l.get("media")}
+    hooks = set(state.get("_hooks", []))
+    def own(m):
+        first = (m.get("caption") or "").strip().split("\n")[0].strip()
+        return m["id"] in mine or first in hooks
+    reels = [m for m in reels if not own(m)]
+    if not reels:
+        return None
     fresh = [m for m in reels if m["id"] not in used]
     if fresh:
         return fresh[0]
@@ -148,7 +157,9 @@ def main():
     else:
         token = token_for(proj.name)
         cfg["ig_user_id"] = resolve_ig_id(cfg, token)
+        state["_hooks"] = hooks
         src = pick_source(cfg, token, state)
+        state.pop("_hooks", None)
         if not src:
             log("no reels found"); return
         src_path = work / "src.mp4"
@@ -180,6 +191,7 @@ def main():
                 time.sleep(180)
                 mid = publish_trial(cfg, token, vurl, cap)
             log("published", k, mid)
+            state.setdefault("mine", []).append(mid)
             state["log"].append({"t": datetime.datetime.now(datetime.timezone.utc).isoformat(), "src": src["id"], "fmt": k, "hook": hook, "media": mid})
         except Exception as e:  # keep going with other variants
             log("FAILED", k, e)
