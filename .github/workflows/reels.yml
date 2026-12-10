@@ -1,6 +1,15 @@
 name: reels-machine
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Publish even if already published today"
+        type: boolean
+        default: false
+      count:
+        description: "How many variants (empty = from config)"
+        type: string
+        default: ""
 permissions:
   contents: write
 jobs:
@@ -23,7 +32,7 @@ jobs:
           IG_TOKEN_IGOR: ${{ secrets.IG_TOKEN_IGOR }}
           IG_TOKEN_FITNESS: ${{ secrets.IG_TOKEN_FITNESS }}
           IG_TOKEN_MUZH: ${{ secrets.IG_TOKEN_MUZH }}
-        run: python machine/run.py projects/${{ matrix.project }}
+        run: python machine/run.py projects/${{ matrix.project }} ${{ inputs.force && '--force' || '' }} ${{ inputs.count && format('--count={0}', inputs.count) || '' }}
       - name: Save state
         if: always()
         run: |
