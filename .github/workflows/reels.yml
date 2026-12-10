@@ -1,5 +1,9 @@
 name: reels-machine
 on:
+  schedule:
+    - cron: "7 8 * * *"        # ~10:07 за Києвом; GitHub інколи пропускає запуск,
+    - cron: "37 9 * * *"       # тому є запасні — повторно не публікує, якщо сьогодні вже вийшло
+    - cron: "17 12 * * *"
   workflow_dispatch:
     inputs:
       force:
