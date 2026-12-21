@@ -74,11 +74,10 @@ def pick_source(cfg, token, state):
     reels = [m for m in reels if not own(m)]
     if not reels:
         return None
+    # priority: never-used newest first, then the ones used longest ago
     fresh = [m for m in reels if m["id"] not in used]
-    if fresh:
-        return fresh[0]
-    # all used: take the one whose last use is oldest (position in `used`)
-    return min(reels, key=lambda m: used.index(m["id"]) if m["id"] in used else -1)
+    old = sorted([m for m in reels if m["id"] in used], key=lambda m: used.index(m["id"]))
+    return fresh + old
 
 
 def download(url, dst):
@@ -158,28 +157,34 @@ def main():
         token = token_for(proj.name)
         cfg["ig_user_id"] = resolve_ig_id(cfg, token)
         state["_hooks"] = hooks
-        src = pick_source(cfg, token, state)
+        cands = pick_source(cfg, token, state)
         state.pop("_hooks", None)
-        if not src:
+        if not cands:
             log("no reels found"); return
-        src_path = work / "src.mp4"
-        log("source", src.get("permalink"))
-        download(src["media_url"], src_path)
 
     n = int(next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--count=")), cfg.get("per_day", 3)))
-    kinds = cfg.get("formats", ["full", "short", "punch_first", "zoom_fast", "mirror_hook"])[:n]
+    fmts = cfg.get("formats", ["full", "short", "punch_first", "zoom_fast", "title_card"])
+    # one variant per DIFFERENT source reel (posting 5 cuts of one reel in an hour = "you already shared this")
+    if local_src:
+        plan = [(src, src_path)] * n
+    else:
+        plan = []
+        for i, m in enumerate(cands[:n]):
+            sp_ = work / f"src_{i}.mp4"; download(m["media_url"], sp_); plan.append((m, sp_))
+            log("source", m.get("permalink"))
     outs = []
-    for k in kinds:
+    for i, (s_, sp_) in enumerate(plan):
+        k = fmts[(state.get("fmt_i", 0)) % len(fmts)]; state["fmt_i"] = state.get("fmt_i", 0) + 1
         hook = hooks[state["hook_i"] % len(hooks)]
         state["hook_i"] += 1
-        out = work / f"v_{k}.mp4"
-        variants.make(k, str(src_path), str(out), hook, cfg, str(ROOT))
-        outs.append((k, hook, out))
-        log("made", k, "|", hook)
+        out = work / f"v_{i}_{k}.mp4"
+        variants.make(k, str(sp_), str(out), hook, cfg, str(ROOT), seed=f"{s_['id']}|{hook}|{today}")
+        outs.append((k, hook, out, s_))
+        log("made", k, "|", hook, "| src", s_["id"])
 
-    base_cap = (src.get("caption") or cfg.get("default_caption", "")).strip()
-    urls = host_publicly([o for _, _, o in outs]) if not dry else [None] * len(outs)
-    for i, ((k, hook, out), vurl) in enumerate(zip(outs, urls)):
+    urls = host_publicly([o for _, _, o, _ in outs]) if not dry else [None] * len(outs)
+    for i, ((k, hook, out, src), vurl) in enumerate(zip(outs, urls)):
+        base_cap = (src.get("caption") or cfg.get("default_caption", "")).strip()
         cap = f"{hook}\n\n{base_cap}"[:2150]
         if dry:
             log("DRY", k, out); continue
@@ -199,8 +204,9 @@ def main():
         if i < len(outs) - 1:
             time.sleep(int(cfg.get("gap_sec", 600)))
 
-    if src["id"] != "local":
-        state["used"] = ([u for u in state["used"] if u != src["id"]] + [src["id"]])[-400:]
+    for _, _, _, s_ in outs:
+        if s_["id"] != "local":
+            state["used"] = ([u for u in state["used"] if u != s_["id"]] + [s_["id"]])[-400:]
     state["log"] = state["log"][-300:]
     state_f.write_text(json.dumps(state, ensure_ascii=False, indent=1))
 

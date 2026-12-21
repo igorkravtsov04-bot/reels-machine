@@ -27,5 +27,24 @@
     56
   ],
   "default_caption": "Пишіть «АУДИТ» у директ — подивлюся вашу рекламу 👇\n\n#таргетолог #реклама #metaads #маркетинг",
-  "ig_username": "igor.kravtsov._"
+  "ig_username": "igor.kravtsov._",
+  "plate_zone": [
+    -40,
+    730
+  ],
+  "unique": {
+    "on": true,
+    "speed": [
+      1.04,
+      1.12
+    ],
+    "pitch": [
+      1.02,
+      1.05
+    ],
+    "zoom": [
+      1.07,
+      1.15
+    ]
+  }
 }

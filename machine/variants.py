@@ -69,10 +69,10 @@ def hook_png(hook, out, cfg, root, full=False):
     else:
         # fixed plate over the zone where the old baked-in hook lives, so it never peeks out
         top, bot = cfg.get("plate_zone", [60, 690])
-        box = (50, top, W - 50, bot)
-        y = top + (bot - top - block) // 2
+        box = (16, top, W - 16, bot)
+        y = max(top, 40) + (bot - max(top, 40) - block) // 2
     plate = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(plate).rounded_rectangle(box, radius=40, fill=(10, 10, 13, 240))
+    ImageDraw.Draw(plate).rounded_rectangle(box, radius=40, fill=(10, 10, 13, 255))
     img.alpha_composite(plate)
     d = ImageDraw.Draw(img)
     for s, col, size in lines:
@@ -113,8 +113,46 @@ def _loudest_window(src, win):
     return float(bi)
 
 
+# ---------- uniqueness layer ----------
+def remix(src, out, seed, cfg):
+    """Make every upload a technically different video (geometry, colour, speed, pitch, grain, trim),
+    so Instagram's 'you already shared something similar' check sees a new clip. Applied BEFORE the hook overlay."""
+    import random, hashlib
+    r = random.Random(int(hashlib.md5(seed.encode()).hexdigest()[:12], 16))
+    u = cfg.get("unique", {})
+    sp = r.uniform(*u.get("speed", [1.04, 1.12]))          # playback speed
+    p = r.uniform(*u.get("pitch", [1.02, 1.05]))            # voice pitch (tempo kept by atempo)
+    z = r.uniform(*u.get("zoom", [1.07, 1.15]))             # punch-in
+    ang = r.uniform(-1.3, 1.3) * math.pi / 180              # tiny tilt
+    ox, oy = r.uniform(0.2, 0.8), r.uniform(0.25, 0.75)     # where the crop sits
+    con, sat, gam, hue = r.uniform(1.0, 1.1), r.uniform(0.88, 1.22), r.uniform(0.94, 1.06), r.uniform(-7, 7)
+    trim = r.uniform(0.25, 0.9)
+    zw, zh = int(W * z) // 2 * 2, int(H * z) // 2 * 2
+    eqa = r.choice(["equalizer=f=180:t=q:w=1:g=2.5", "equalizer=f=3500:t=q:w=1:g=2", "equalizer=f=900:t=q:w=1:g=-2"])
+    fc = (f"[0:v]trim=start={trim},setpts=(PTS-STARTPTS)/{sp:.4f},{BASE_V},"
+          f"rotate={ang:.5f}:ow=iw:oh=ih:fillcolor=black,scale={zw}:{zh},"
+          f"crop={W}:{H}:{int((zw - W) * ox)}:{int((zh - H) * oy)},"
+          f"eq=contrast={con:.3f}:saturation={sat:.3f}:gamma={gam:.3f},hue=h={hue:.2f},"
+          f"noise=alls=5:allf=t,setsar=1[v];"
+          f"[0:a]atrim=start={trim},asetpts=PTS-STARTPTS,aresample=44100,asetrate={int(44100 * p)},aresample=44100,"
+          f"atempo={sp / p:.4f},{eqa},aformat=channel_layouts=stereo[a]")
+    _encode(["-i", src], fc, out)
+
+
 # ---------- formats ----------
-def make(kind, src, out, hook, cfg, root):
+def make(kind, src, out, hook, cfg, root, seed=None):
+    if seed and cfg.get("unique", {}).get("on", True):
+        rsrc = out + ".remix.mp4"
+        remix(src, rsrc, seed, cfg)
+        try:
+            return _make(kind, rsrc, out, hook, cfg, root)
+        finally:
+            if os.path.exists(rsrc):
+                os.remove(rsrc)
+    return _make(kind, src, out, hook, cfg, root)
+
+
+def _make(kind, src, out, hook, cfg, root):
     png = out + ".hook.png"
     dur = duration(src)
     skip = float(cfg.get("skip_start", 0.15))  # drop the baked-in cover frame
