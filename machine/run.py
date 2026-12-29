@@ -135,6 +135,49 @@ def publish_trial(cfg, token, video_url, caption):
     return p["id"]
 
 
+def main_scenes(proj, cfg, state, state_f, today, dry):
+    """Original 3D reels from scripts.json: one per run, at most per_day a day, min_gap_h apart.
+    Every script is new footage-free content, so Instagram has nothing to flag as a repeat."""
+    import scenes
+    bank = json.loads((proj / "scripts.json").read_text())
+    done = [l for l in state.get("log", []) if l.get("media")]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if "--force" not in sys.argv and not dry:
+        if sum(l["t"].startswith(today) for l in done) >= int(cfg.get("per_day", 2)):
+            log("daily limit reached, skip"); return
+        if done and (now - datetime.datetime.fromisoformat(done[-1]["t"])).total_seconds() < cfg.get("min_gap_h", 5) * 3600:
+            log("too soon after the last one, skip"); return
+    used = state.setdefault("scripts_used", [])            # keyed by hook, so the bank can be edited freely
+    key = lambda s: " ".join(s["hook"])
+    fresh = [s for s in bank if key(s) not in used]
+    if not fresh:
+        log("BANK IS EMPTY: add new scripts to", proj / "scripts.json"); return   # never repost: repeats get no reach
+    # alternate formats: do not show the same template twice in a row
+    last_t = state.get("last_type"); sc = next((s for s in fresh if s["t"] != last_t), fresh[0])
+    work = ROOT / "work" / proj.name; work.mkdir(parents=True, exist_ok=True)
+    out = work / "scene.mp4"; seed = random.Random(key(sc) + today).randrange(1, 10 ** 6)
+    scenes.make(sc, out, seed); log("made", sc["t"], "|", key(sc), "| left", len(fresh) - 1)
+    if dry:
+        return
+    token = token_for(proj.name); cfg["ig_user_id"] = resolve_ig_id(cfg, token)
+    url = host_publicly([out])[0]; cap = f"{sc['cap']}\n\n{cfg.get('hashtags', '')}".strip()[:2150]
+    rec = {"src": "scene", "fmt": sc["t"], "hook": key(sc)}
+    try:
+        try:
+            mid = publish_trial(cfg, token, url, cap)
+        except Exception as e1:
+            log("retry", e1); time.sleep(120); mid = publish_trial(cfg, token, url, cap)
+        log("published", mid); rec["media"] = mid; used.append(key(sc)); state["last_type"] = sc["t"]
+        state.setdefault("mine", []).append(mid)
+    except Exception as e:
+        log("FAILED", e); rec["error"] = str(e)[:300]
+    rec["t"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    state["log"] = (state.get("log", []) + [rec])[-300:]
+    state_f.write_text(json.dumps(state, ensure_ascii=False, indent=1))
+    if "error" in rec:
+        sys.exit(1)
+
+
 def main():
     proj = pathlib.Path(sys.argv[1])
     dry = "--dry-run" in sys.argv
@@ -144,6 +187,8 @@ def main():
     state_f = proj / "state.json"
     state = json.loads(state_f.read_text()) if state_f.exists() else {"used": [], "hook_i": 0, "log": []}
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    if cfg.get("mode") == "scenes":
+        return main_scenes(proj, cfg, state, state_f, today, dry)
     if not local_src and "--force" not in sys.argv and any(l.get("media") and l["t"].startswith(today) for l in state.get("log", [])):
         log("already published today, skip"); return
     work = ROOT / "work" / proj.name

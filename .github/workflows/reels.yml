@@ -1,13 +1,18 @@
 name: reels-machine
 on:
   schedule:
-    - cron: "9 8 * * *"        # ~10:07 за Києвом; GitHub інколи пропускає запуск,
-    - cron: "39 9 * * *"       # тому є запасні — повторно не публікує, якщо сьогодні вже вийшло
-    - cron: "19 12 * * *"
+    - cron: "9 8 * * *"        # ~10:09 за Києвом (взимку)
+    - cron: "39 9 * * *"       # запасний: GitHub інколи пропускає запуск
+    - cron: "9 16 * * *"       # ~18:09
+    - cron: "39 17 * * *"      # запасний; ліміт на день і паузу тримає run.py
   workflow_dispatch:
     inputs:
       force:
         description: "Publish even if already published today"
+        type: boolean
+        default: false
+      dry:
+        description: "Only render, do not publish"
         type: boolean
         default: false
       count:
@@ -30,13 +35,13 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - run: pip install -q requests pillow fonttools
+      - run: pip install -q requests pillow fonttools numpy playwright
       - name: Make & publish
         env:
           IG_TOKEN_IGOR: ${{ secrets.IG_TOKEN_IGOR }}
           IG_TOKEN_FITNESS: ${{ secrets.IG_TOKEN_FITNESS }}
           IG_TOKEN_MUZH: ${{ secrets.IG_TOKEN_MUZH }}
-        run: python machine/run.py projects/${{ matrix.project }} ${{ inputs.force && '--force' || '' }} ${{ inputs.count && format('--count={0}', inputs.count) || '' }}
+        run: python machine/run.py projects/${{ matrix.project }} ${{ inputs.force && '--force' || '' }} ${{ inputs.dry && '--dry-run' || '' }} ${{ inputs.count && format('--count={0}', inputs.count) || '' }}
       - name: Save state
         if: always()
         run: |
