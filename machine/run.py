@@ -147,6 +147,10 @@ def main_scenes(proj, cfg, state, state_f, today, dry):
             log("daily limit reached, skip"); return
         if done and (now - datetime.datetime.fromisoformat(done[-1]["t"])).total_seconds() < cfg.get("min_gap_h", 5) * 3600:
             log("too soon after the last one, skip"); return
+        from zoneinfo import ZoneInfo
+        h = now.astimezone(ZoneInfo(cfg.get("tz", "Europe/Kyiv"))).hour
+        if not cfg.get("hour_from", 9) <= h < cfg.get("hour_to", 22):
+            log("quiet hours, skip"); return
     used = state.setdefault("scripts_used", [])            # keyed by hook, so the bank can be edited freely
     key = lambda s: " ".join(s["hook"])
     fresh = [s for s in bank if key(s) not in used]
